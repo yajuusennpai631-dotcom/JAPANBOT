@@ -1,15 +1,15 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
-import asyncpg
+import aiosqlite
 import discord
-from discord import app_commands
 from discord.ext import commands
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from app.config import BOT_TOKEN, DATABASE_URL, PORT
+from app.config import BOT_TOKEN, DATABASE_PATH, PORT
 
 
 logging.basicConfig(
@@ -30,6 +30,7 @@ class JapanBot(commands.Bot):
 
 
 bot = JapanBot()
+database: aiosqlite.Connection | None = None
 
 
 @bot.tree.command(name="status", description="Botとシステムの稼働状態を確認します")
@@ -40,30 +41,37 @@ async def status_command(interaction: discord.Interaction) -> None:
     )
 
 
-async def check_database() -> tuple[bool, str]:
-    if not DATABASE_URL:
-        return False, "not_configured"
+async def initialize_database() -> None:
+    global database
 
-    connection = None
+    database_path = Path(DATABASE_PATH)
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+
+    database = await aiosqlite.connect(database_path)
+    await database.execute("PRAGMA journal_mode=WAL")
+    await database.execute("PRAGMA foreign_keys=ON")
+    await database.execute("SELECT 1")
+    await database.commit()
+    logger.info("SQLite database initialized at %s", database_path)
+
+
+async def check_database() -> tuple[bool, str]:
+    if database is None:
+        return False, "not_initialized"
+
     try:
-        connection = await asyncpg.connect(
-            DATABASE_URL,
-            timeout=3,
-            command_timeout=3,
-        )
-        await connection.fetchval("SELECT 1")
+        async with database.execute("SELECT 1") as cursor:
+            await cursor.fetchone()
         return True, "connected"
-    except (asyncpg.PostgresError, OSError, TimeoutError, ValueError):
-        logger.exception("Database health check failed")
+    except aiosqlite.Error:
+        logger.exception("SQLite health check failed")
         return False, "unavailable"
-    finally:
-        if connection is not None:
-            await connection.close()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     bot_task = None
+    await initialize_database()
 
     if BOT_TOKEN:
         bot_task = asyncio.create_task(bot.start(BOT_TOKEN))
@@ -79,6 +87,9 @@ async def lifespan(_: FastAPI):
                 await bot.close()
             with suppress(asyncio.CancelledError):
                 await bot_task
+
+        if database is not None:
+            await database.close()
 
 
 app = FastAPI(
