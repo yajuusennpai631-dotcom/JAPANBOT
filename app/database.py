@@ -3,7 +3,7 @@ from pathlib import Path
 import aiosqlite
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS citizens (
@@ -198,6 +198,11 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_party_memberships_active_citizen
+    ON party_memberships(citizen_id) WHERE left_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_party_memberships_party_active
+    ON party_memberships(party_id, left_at);
+
 CREATE INDEX IF NOT EXISTS idx_legislators_chamber_status
     ON legislators(chamber_id, status);
 CREATE INDEX IF NOT EXISTS idx_elections_status_dates
@@ -260,7 +265,7 @@ async def initialize_database(database_path: str) -> aiosqlite.Connection:
         if migration_applied is None:
             await connection.executemany(
                 """
-                INSERT INTO chambers (name, chamber_type, seat_count, term_months)
+                INSERT OR IGNORE INTO chambers (name, chamber_type, seat_count, term_months)
                 VALUES (?, ?, ?, ?)
                 """,
                 [
