@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
-from pathlib import Path
 
 import aiosqlite
 import discord
@@ -10,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from app.config import BOT_TOKEN, DATABASE_PATH, PORT
+from app.database import initialize_database
 
 
 logging.basicConfig(
@@ -41,20 +41,6 @@ async def status_command(interaction: discord.Interaction) -> None:
     )
 
 
-async def initialize_database() -> None:
-    global database
-
-    database_path = Path(DATABASE_PATH)
-    database_path.parent.mkdir(parents=True, exist_ok=True)
-
-    database = await aiosqlite.connect(database_path)
-    await database.execute("PRAGMA journal_mode=WAL")
-    await database.execute("PRAGMA foreign_keys=ON")
-    await database.execute("SELECT 1")
-    await database.commit()
-    logger.info("SQLite database initialized at %s", database_path)
-
-
 async def check_database() -> tuple[bool, str]:
     if database is None:
         return False, "not_initialized"
@@ -70,8 +56,11 @@ async def check_database() -> tuple[bool, str]:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    global database
+
     bot_task = None
-    await initialize_database()
+    database = await initialize_database(DATABASE_PATH)
+    logger.info("SQLite database initialized at %s", DATABASE_PATH)
 
     if BOT_TOKEN:
         bot_task = asyncio.create_task(bot.start(BOT_TOKEN))
@@ -90,11 +79,12 @@ async def lifespan(_: FastAPI):
 
         if database is not None:
             await database.close()
+            database = None
 
 
 app = FastAPI(
     title="JAPANBOT API",
-    version="0.1.0",
+    version="0.2.0",
     description="仮想日本政治シミュレーションの基盤API",
     lifespan=lifespan,
 )
