@@ -15,5 +15,5 @@ def get_port() -> int:
 
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DATABASE_PATH = os.getenv("DATABASE_PATH", "./data/japanbot.db").strip()
 PORT = get_port()
